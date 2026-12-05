@@ -1,7 +1,9 @@
 package com.shashi.utility;
 
+import java.util.HashMap;
+import java.util.Map;
+import java.util.MissingResourceException;
 import java.util.Properties;
-import java.util.ResourceBundle;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -13,8 +15,65 @@ import jakarta.mail.Session;
 import jakarta.mail.Transport;
 import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
+import software.amazon.awssdk.core.exception.SdkException;
+import software.amazon.awssdk.services.ssm.SsmClient;
+import software.amazon.awssdk.services.ssm.model.GetParametersByPathRequest;
+import software.amazon.awssdk.services.ssm.model.GetParametersByPathResponse;
+import software.amazon.awssdk.services.ssm.model.Parameter;
 
 public class JavaMailUtil {
+	private static final String PARAMETER_PATH_ENV = "APP_PARAMETER_PATH";
+
+	private static SsmClient ssmClient;
+
+	private static synchronized SsmClient ssm() {
+		if (ssmClient == null) {
+			ssmClient = SsmClient.create();
+		}
+		return ssmClient;
+	}
+
+	/**
+	 * Reads the mailer settings from AWS Systems Manager Parameter Store, under the
+	 * path in APP_PARAMETER_PATH (for example /app/config/ holding mailer.email and
+	 * mailer.password). When the path is unset or the call fails, the same
+	 * MissingResourceException the old classpath lookup threw for a missing key is
+	 * thrown.
+	 */
+	private static Map<String, String> readMailerSettings() {
+		String path = System.getenv(PARAMETER_PATH_ENV);
+		if (path == null || path.isEmpty()) {
+			throw new MissingResourceException(PARAMETER_PATH_ENV + " is not set", JavaMailUtil.class.getName(),
+					"mailer.email");
+		}
+		String prefix = path.endsWith("/") ? path : path + "/";
+		Map<String, String> settings = new HashMap<>();
+		try {
+			GetParametersByPathRequest request = GetParametersByPathRequest.builder().path(prefix).recursive(true)
+					.withDecryption(true).build();
+			for (GetParametersByPathResponse page : ssm().getParametersByPathPaginator(request)) {
+				for (Parameter parameter : page.parameters()) {
+					String name = parameter.name();
+					settings.put(name.startsWith(prefix) ? name.substring(prefix.length()) : name,
+							parameter.value());
+				}
+			}
+		} catch (SdkException e) {
+			throw new MissingResourceException("Parameter Store is not readable: " + e.getClass().getSimpleName(),
+					JavaMailUtil.class.getName(), "mailer.email");
+		}
+		return settings;
+	}
+
+	private static String mailerSetting(Map<String, String> settings, String key) {
+		String value = settings.get(key);
+		if (value == null) {
+			throw new MissingResourceException("Can't find resource for key " + key, JavaMailUtil.class.getName(),
+					key);
+		}
+		return value;
+	}
+
 	public static void sendMail(String recipientMailId) throws MessagingException {
 
 		System.out.println("Preparing to send Mail");
@@ -26,10 +85,10 @@ public class JavaMailUtil {
 		properties.put("mail.smtp.starttls.enable", "true");
 		properties.put("mail.smtp.port", "587");
 
-		ResourceBundle rb = ResourceBundle.getBundle("application");
+		Map<String, String> mailerSettings = readMailerSettings();
 
-		String emailId = rb.getString("mailer.email");
-		String passWord = rb.getString("mailer.password");
+		String emailId = mailerSetting(mailerSettings, "mailer.email");
+		String passWord = mailerSetting(mailerSettings, "mailer.password");
 
 		properties.put("mail.user", emailId);
 		properties.put("mail.password", passWord);
@@ -81,10 +140,10 @@ public class JavaMailUtil {
 		properties.put("mail.smtp.starttls.enable", "true");
 		properties.put("mail.smtp.port", "587");
 
-		ResourceBundle rb = ResourceBundle.getBundle("application");
+		Map<String, String> mailerSettings = readMailerSettings();
 
-		String emailId = rb.getString("mailer.email");
-		String passWord = rb.getString("mailer.password");
+		String emailId = mailerSetting(mailerSettings, "mailer.email");
+		String passWord = mailerSetting(mailerSettings, "mailer.password");
 
 		properties.put("mail.user", emailId);
 		properties.put("mail.password", passWord);

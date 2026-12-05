@@ -2,8 +2,8 @@ package com.shashi.srv;
 
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
-import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 
 import javax.imageio.ImageIO;
 import javax.servlet.ServletException;
@@ -33,8 +33,13 @@ public class ShowImage extends HttpServlet {
 		byte[] image = dao.getImage(prodId);
 
 		if (image == null) {
-			File fnew = new File(request.getServletContext().getRealPath("images/noimage.jpg"));
-			BufferedImage originalImage = ImageIO.read(fnew);
+			BufferedImage originalImage;
+			try (InputStream noImage = request.getServletContext().getResourceAsStream("/images/noimage.jpg")) {
+				if (noImage == null) {
+					throw new IOException("images/noimage.jpg not found");
+				}
+				originalImage = ImageIO.read(noImage);
+			}
 			ByteArrayOutputStream baos = new ByteArrayOutputStream();
 			ImageIO.write(originalImage, "jpg", baos);
 			image = baos.toByteArray();
