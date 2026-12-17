@@ -1,9 +1,16 @@
 package com.shashi.utility;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Properties;
-import java.util.ResourceBundle;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+
+import software.amazon.awssdk.core.exception.SdkException;
+import software.amazon.awssdk.services.ssm.SsmClient;
+import software.amazon.awssdk.services.ssm.model.GetParametersByPathRequest;
+import software.amazon.awssdk.services.ssm.model.GetParametersByPathResponse;
+import software.amazon.awssdk.services.ssm.model.Parameter;
 
 import jakarta.mail.Authenticator;
 import jakarta.mail.Message;
@@ -15,6 +22,51 @@ import jakarta.mail.internet.InternetAddress;
 import jakarta.mail.internet.MimeMessage;
 
 public class JavaMailUtil {
+	private static SsmClient ssmClient;
+
+	private static synchronized SsmClient ssm() {
+		if (ssmClient == null) {
+			ssmClient = SsmClient.create();
+		}
+		return ssmClient;
+	}
+
+	// the mailer settings live in AWS Systems Manager Parameter Store under APP_PARAMETER_PATH
+	private static Map<String, String> readMailerSettings() throws MessagingException {
+		String path = System.getenv("APP_PARAMETER_PATH");
+		if (path == null || path.trim().isEmpty()) {
+			throw new MessagingException("APP_PARAMETER_PATH is not set");
+		}
+		if (!path.endsWith("/")) {
+			path = path + "/";
+		}
+		Map<String, String> settings = new HashMap<String, String>();
+		try {
+			GetParametersByPathRequest request = GetParametersByPathRequest.builder().path(path).recursive(true)
+					.withDecryption(true).build();
+			for (GetParametersByPathResponse page : ssm().getParametersByPathPaginator(request)) {
+				for (Parameter parameter : page.parameters()) {
+					String name = parameter.name();
+					if (name.startsWith(path)) {
+						name = name.substring(path.length());
+					}
+					settings.put(name, parameter.value());
+				}
+			}
+		} catch (SdkException e) {
+			throw new MessagingException("Could not read the mailer settings from Parameter Store", e);
+		}
+		return settings;
+	}
+
+	private static String requireSetting(Map<String, String> settings, String key) throws MessagingException {
+		String value = settings.get(key);
+		if (value == null) {
+			throw new MessagingException("Missing mailer setting " + key + " in Parameter Store");
+		}
+		return value;
+	}
+
 	public static void sendMail(String recipientMailId) throws MessagingException {
 
 		System.out.println("Preparing to send Mail");
@@ -26,10 +78,10 @@ public class JavaMailUtil {
 		properties.put("mail.smtp.starttls.enable", "true");
 		properties.put("mail.smtp.port", "587");
 
-		ResourceBundle rb = ResourceBundle.getBundle("application");
+		Map<String, String> mailerSettings = readMailerSettings();
 
-		String emailId = rb.getString("mailer.email");
-		String passWord = rb.getString("mailer.password");
+		String emailId = requireSetting(mailerSettings, "mailer.email");
+		String passWord = requireSetting(mailerSettings, "mailer.password");
 
 		properties.put("mail.user", emailId);
 		properties.put("mail.password", passWord);
@@ -81,10 +133,10 @@ public class JavaMailUtil {
 		properties.put("mail.smtp.starttls.enable", "true");
 		properties.put("mail.smtp.port", "587");
 
-		ResourceBundle rb = ResourceBundle.getBundle("application");
+		Map<String, String> mailerSettings = readMailerSettings();
 
-		String emailId = rb.getString("mailer.email");
-		String passWord = rb.getString("mailer.password");
+		String emailId = requireSetting(mailerSettings, "mailer.email");
+		String passWord = requireSetting(mailerSettings, "mailer.password");
 
 		properties.put("mail.user", emailId);
 		properties.put("mail.password", passWord);
